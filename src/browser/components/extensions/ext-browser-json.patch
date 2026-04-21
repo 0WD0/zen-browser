@@ -1,0 +1,16 @@
+diff --git a/browser/components/extensions/ext-browser.json b/browser/components/extensions/ext-browser.json
+--- a/browser/components/extensions/ext-browser.json
++++ b/browser/components/extensions/ext-browser.json
+@@ -166,6 +166,12 @@
+     "scopes": ["addon_parent"],
+     "paths": [["tabGroups"]]
+   },
++  "zenWorkspaces": {
++    "url": "chrome://browser/content/parent/ext-zenWorkspaces.js",
++    "schema": "chrome://browser/content/schemas/zenWorkspaces.json",
++    "scopes": ["addon_parent"],
++    "paths": [["zenWorkspaces"]]
++  },
+   "tabs": {
+     "url": "chrome://browser/content/parent/ext-tabs.js",
+     "schema": "chrome://browser/content/schemas/tabs.json",

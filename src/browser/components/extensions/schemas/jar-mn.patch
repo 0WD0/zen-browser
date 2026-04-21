@@ -1,0 +1,8 @@
+diff --git a/browser/components/extensions/schemas/jar.mn b/browser/components/extensions/schemas/jar.mn
+--- a/browser/components/extensions/schemas/jar.mn
++++ b/browser/components/extensions/schemas/jar.mn
+@@ -24,3 +24,4 @@ browser.jar:
+     content/browser/schemas/top_sites.json
+     content/browser/schemas/url_overrides.json
+     content/browser/schemas/windows.json
++    content/browser/schemas/zenWorkspaces.json

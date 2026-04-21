@@ -1,0 +1,220 @@
+diff --git a/browser/components/extensions/schemas/zenWorkspaces.json b/browser/components/extensions/schemas/zenWorkspaces.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..61f4c0f5d846cf2f5472d8374a11ddab0b9524dc
+--- /dev/null
++++ b/browser/components/extensions/schemas/zenWorkspaces.json
+@@ -0,0 +1,214 @@
++[
++  {
++    "namespace": "zenWorkspaces",
++    "description": "Read and control Zen native workspaces and their stored tabs.",
++    "types": [
++      {
++        "id": "ZenTab",
++        "type": "object",
++        "properties": {
++          "browser": { "type": "string" },
++          "profile": { "type": "string" },
++          "tab_id": {
++            "type": "string",
++            "description": "WebExtension runtime tab id, serialized as a string."
++          },
++          "sync_id": {
++            "type": "string",
++            "optional": true,
++            "description": "Zen persistent tab id from the tab's id attribute."
++          },
++          "window_id": { "type": "string" },
++          "workspace_id": { "type": "string" },
++          "workspace_uuid": { "type": "string" },
++          "workspace_name": { "type": "string" },
++          "sync_group": { "type": "string" },
++          "cookie_store_id": { "type": "string" },
++          "url": { "type": "string" },
++          "title": { "type": "string" },
++          "audible": { "type": "boolean" },
++          "pinned": { "type": "boolean" },
++          "active": { "type": "boolean" },
++          "hidden": { "type": "boolean" },
++          "discarded": { "type": "boolean" },
++          "status": { "type": "string" },
++          "last_seen": { "type": "number" }
++        }
++      },
++      {
++        "id": "ZenWorkspace",
++        "type": "object",
++        "properties": {
++          "browser": { "type": "string" },
++          "profile": { "type": "string" },
++          "workspace_id": { "type": "string" },
++          "workspace_uuid": { "type": "string" },
++          "name": { "type": "string" },
++          "icon": { "type": "string", "optional": true },
++          "active": { "type": "boolean" },
++          "window_id": { "type": "string" },
++          "cookie_store_id": { "type": "string" },
++          "last_seen": { "type": "number" }
++        }
++      },
++      {
++        "id": "ZenState",
++        "type": "object",
++        "properties": {
++          "tabs": {
++            "type": "array",
++            "items": { "$ref": "ZenTab" }
++          },
++          "workspaces": {
++            "type": "array",
++            "items": { "$ref": "ZenWorkspace" }
++          }
++        }
++      },
++      {
++        "id": "TabTarget",
++        "type": "object",
++        "properties": {
++          "tabId": { "type": "string", "optional": true },
++          "syncId": { "type": "string", "optional": true },
++          "key": { "type": "string", "optional": true },
++          "workspaceId": { "type": "string", "optional": true }
++        }
++      },
++      {
++        "id": "WorkspaceTarget",
++        "type": "object",
++        "properties": {
++          "workspaceId": { "type": "string", "optional": true },
++          "key": { "type": "string", "optional": true }
++        }
++      },
++      {
++        "id": "CaptureOptions",
++        "type": "object",
++        "optional": true,
++        "properties": {
++          "format": {
++            "type": "string",
++            "optional": true,
++            "enum": ["png", "jpeg"]
++          },
++          "quality": {
++            "type": "integer",
++            "optional": true,
++            "minimum": 0,
++            "maximum": 100
++          }
++        }
++      },
++      {
++        "id": "CaptureResult",
++        "type": "object",
++        "properties": {
++          "imageDataUrl": { "type": "string" }
++        }
++      }
++    ],
++    "functions": [
++      {
++        "name": "getState",
++        "type": "function",
++        "async": "callback",
++        "parameters": [
++          {
++            "type": "function",
++            "name": "callback",
++            "parameters": [
++              {
++                "name": "state",
++                "$ref": "ZenState"
++              }
++            ]
++          }
++        ]
++      },
++      {
++        "name": "activateTab",
++        "type": "function",
++        "async": "callback",
++        "parameters": [
++          { "name": "target", "$ref": "TabTarget" },
++          {
++            "type": "function",
++            "name": "callback",
++            "parameters": [
++              {
++                "name": "tab",
++                "$ref": "ZenTab"
++              }
++            ]
++          }
++        ]
++      },
++      {
++        "name": "activateWorkspace",
++        "type": "function",
++        "async": "callback",
++        "parameters": [
++          { "name": "target", "$ref": "WorkspaceTarget" },
++          {
++            "type": "function",
++            "name": "callback",
++            "parameters": [
++              {
++                "name": "workspace",
++                "$ref": "ZenWorkspace"
++              }
++            ]
++          }
++        ]
++      },
++      {
++        "name": "closeTab",
++        "type": "function",
++        "async": "callback",
++        "parameters": [
++          { "name": "target", "$ref": "TabTarget" },
++          {
++            "type": "function",
++            "name": "callback",
++            "parameters": []
++          }
++        ]
++      },
++      {
++        "name": "captureTab",
++        "type": "function",
++        "async": "callback",
++        "parameters": [
++          { "name": "target", "$ref": "TabTarget" },
++          { "name": "options", "$ref": "CaptureOptions", "optional": true },
++          {
++            "type": "function",
++            "name": "callback",
++            "parameters": [
++              {
++                "name": "result",
++                "$ref": "CaptureResult"
++              }
++            ]
++          }
++        ]
++      }
++    ],
++    "events": [
++      {
++        "name": "onTabsChanged",
++        "type": "function",
++        "description": "Fired when Zen's stored tab state changes in a way that should invalidate cached snapshots.",
++        "parameters": []
++      },
++      {
++        "name": "onWorkspacesChanged",
++        "type": "function",
++        "description": "Fired when Zen workspace metadata or active workspace changes.",
++        "parameters": []
++      }
++    ]
++  }
++]

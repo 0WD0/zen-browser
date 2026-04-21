@@ -1,0 +1,439 @@
+diff --git a/browser/components/extensions/parent/ext-zenWorkspaces.js b/browser/components/extensions/parent/ext-zenWorkspaces.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..f30168bb8f70d5e383c4565049752be1ffd1d31d
+--- /dev/null
++++ b/browser/components/extensions/parent/ext-zenWorkspaces.js
+@@ -0,0 +1,433 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
++ * You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++"use strict";
++
++ChromeUtils.defineESModuleGetters(this, {
++  PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
++});
++
++var { ExtensionError } = ExtensionUtils;
++
++const ALLOWED_EXTENSION_IDS = new Set(["hyprland-zen-bridge@0wd0"]);
++
++function ensureAllowed(extension) {
++  if (!ALLOWED_EXTENSION_IDS.has(extension.id)) {
++    throw new ExtensionError(
++      `browser.zenWorkspaces is restricted to internal Zen integrations (${extension.id})`
++    );
++  }
++}
++
++function stringOr(value, fallback = "") {
++  if (value === null || value === undefined) {
++    return fallback;
++  }
++  const out = String(value).trim();
++  return out || fallback;
++}
++
++function containerIdToString(value) {
++  const numeric = parseInt(value, 10) || 0;
++  return numeric > 0 ? String(numeric) : "default";
++}
++
++function browserWindows(extension) {
++  const wins = [];
++  for (const win of Services.wm.getEnumerator("navigator:browser")) {
++    if (
++      win.closed ||
++      !win.gBrowser ||
++      !win.gZenWorkspaces ||
++      win.gZenWorkspaces.privateWindowOrDisabled ||
++      !extension.canAccessWindow(win)
++    ) {
++      continue;
++    }
++    if (PrivateBrowsingUtils.isWindowPrivate(win)) {
++      continue;
++    }
++    wins.push(win);
++  }
++  return wins;
++}
++
++function currentEntryForTab(tab) {
++  const browser = tab?.linkedBrowser;
++  const uri = browser?.currentURI?.spec;
++  return {
++    url: stringOr(uri, "about:blank"),
++    title: stringOr(
++      tab?.label || tab?.getAttribute("label"),
++      uri || "<untitled tab>"
++    ),
++  };
++}
++
++function convertWorkspace(extension, win, workspace, activeWorkspaceId) {
++  const windowId = String(windowTracker.getId(win));
++  const workspaceId = stringOr(workspace?.uuid, "default");
++  return {
++    browser: "zen",
++    profile: stringOr(win.gProfile?.name, "default"),
++    workspace_id: workspaceId,
++    workspace_uuid: workspaceId,
++    name: stringOr(workspace?.name, workspaceId),
++    icon: stringOr(workspace?.icon),
++    active: workspaceId === activeWorkspaceId,
++    window_id: windowId,
++    cookie_store_id: containerIdToString(workspace?.containerTabId),
++    last_seen: Date.now(),
++  };
++}
++
++function convertTab(extension, win, tab, workspaceNames) {
++  const entry = currentEntryForTab(tab);
++  const workspaceId = stringOr(
++    tab.getAttribute("zen-workspace-id"),
++    stringOr(win.gZenWorkspaces?.activeWorkspace, "default")
++  );
++  const syncId = stringOr(tab.getAttribute("id"));
++  const windowId = String(windowTracker.getId(win));
++  const extTabId = String(tabTracker.getId(tab));
++  const userContextId = tab.userContextId || 0;
++  const cookieStoreId = containerIdToString(userContextId);
++  return {
++    browser: "zen",
++    profile: stringOr(win.gProfile?.name, "default"),
++    tab_id: extTabId,
++    sync_id: syncId,
++    window_id: windowId,
++    workspace_id: workspaceId,
++    workspace_uuid: workspaceId,
++    workspace_name: stringOr(workspaceNames.get(workspaceId), workspaceId),
++    sync_group: `container:${cookieStoreId}`,
++    cookie_store_id: cookieStoreId,
++    url: entry.url,
++    title: entry.title,
++    audible: !!tab.audible,
++    pinned: !!tab.pinned,
++    active:
++      !!tab.selected && workspaceId === win.gZenWorkspaces?.activeWorkspace,
++    hidden: !!tab.hidden,
++    discarded: tab.hasAttribute("pending") || !!tab.discarded,
++    status: tab.getAttribute("busy") ? "loading" : "complete",
++    last_seen: Date.now(),
++  };
++}
++
++function allStoredTabs(extension, win) {
++  return (win.gZenWorkspaces?.allStoredTabs || []).filter(
++    tab =>
++      tab &&
++      win.gBrowser.isTab(tab) &&
++      !tab.hasAttribute("zen-empty-tab") &&
++      extension.tabManager.canAccessTab(tab)
++  );
++}
++
++function workspaceNamesForWindow(extension, win) {
++  const map = new Map();
++  const activeWorkspaceId = stringOr(
++    win.gZenWorkspaces?.activeWorkspace,
++    "default"
++  );
++  for (const workspace of win.gZenWorkspaces?.getWorkspaces() || []) {
++    const converted = convertWorkspace(
++      extension,
++      win,
++      workspace,
++      activeWorkspaceId
++    );
++    map.set(converted.workspace_id, converted.name);
++  }
++  return map;
++}
++
++function findTabForTarget(extension, target) {
++  const rawTabId = stringOr(target?.tabId);
++  const rawSyncId = stringOr(target?.syncId);
++  const rawKey = stringOr(target?.key);
++  let browserHint = "zen";
++  let profileHint = "default";
++  let keyTabId = "";
++  if (rawKey) {
++    const parts = rawKey.split("/");
++    if (parts.length >= 3) {
++      [browserHint, profileHint] = parts;
++      keyTabId = parts.slice(2).join("/");
++    }
++  }
++
++  const numericTabId = Number(rawTabId || keyTabId);
++  if (Number.isInteger(numericTabId)) {
++    const direct = tabTracker.getTab(numericTabId, null);
++    if (direct && extension.tabManager.canAccessTab(direct)) {
++      return direct;
++    }
++  }
++
++  for (const win of browserWindows(extension)) {
++    if (browserHint !== "zen") {
++      continue;
++    }
++    if (
++      profileHint &&
++      profileHint !== stringOr(win.gProfile?.name, "default")
++    ) {
++      continue;
++    }
++    for (const tab of allStoredTabs(extension, win)) {
++      if (rawSyncId && tab.getAttribute("id") === rawSyncId) {
++        return tab;
++      }
++      if (keyTabId && tab.getAttribute("id") === keyTabId) {
++        return tab;
++      }
++    }
++  }
++  throw new ExtensionError(
++    `No Zen tab matched target ${JSON.stringify(target)}`
++  );
++}
++
++function findWorkspaceForTarget(extension, target) {
++  const rawWorkspaceId = stringOr(target?.workspaceId);
++  const rawKey = stringOr(target?.key);
++  let browserHint = "zen";
++  let profileHint = "default";
++  let workspaceId = rawWorkspaceId;
++  if (rawKey) {
++    const parts = rawKey.split("/");
++    if (parts.length >= 3) {
++      [browserHint, profileHint] = parts;
++      if (!workspaceId) {
++        workspaceId = parts.slice(2).join("/");
++      }
++    }
++  }
++  for (const win of browserWindows(extension)) {
++    if (browserHint !== "zen") {
++      continue;
++    }
++    if (
++      profileHint &&
++      profileHint !== stringOr(win.gProfile?.name, "default")
++    ) {
++      continue;
++    }
++    const workspace = win.gZenWorkspaces?.getWorkspaceFromId(workspaceId);
++    if (workspace) {
++      return { win, workspace };
++    }
++  }
++  throw new ExtensionError(
++    `No Zen workspace matched target ${JSON.stringify(target)}`
++  );
++}
++
++async function waitForTabReady(nativeTab) {
++  if (!nativeTab?.linkedBrowser) {
++    return;
++  }
++  if (
++    nativeTab.linkedBrowser.innerWindowID ||
++    nativeTab.linkedBrowser.currentURI?.spec === "about:blank"
++  ) {
++    return;
++  }
++  await new Promise(resolve => {
++    let done = false;
++    const cleanup = () => {
++      if (done) {
++        return;
++      }
++      done = true;
++      nativeTab.removeEventListener("SSTabRestored", onRestored);
++      resolve();
++    };
++    const onRestored = () => cleanup();
++    nativeTab.addEventListener("SSTabRestored", onRestored, { once: true });
++    nativeTab.ownerGlobal.setTimeout(cleanup, 1200);
++  });
++}
++
++this.zenWorkspaces = class extends ExtensionAPIPersistent {
++  collectState() {
++    const tabs = [];
++    const workspaceMap = new Map();
++    for (const win of browserWindows(this.extension)) {
++      const activeWorkspaceId = stringOr(
++        win.gZenWorkspaces?.activeWorkspace,
++        "default"
++      );
++      const workspaceNames = workspaceNamesForWindow(this.extension, win);
++      for (const workspace of win.gZenWorkspaces?.getWorkspaces() || []) {
++        const convertedWorkspace = convertWorkspace(
++          this.extension,
++          win,
++          workspace,
++          activeWorkspaceId
++        );
++        const previous = workspaceMap.get(convertedWorkspace.workspace_id);
++        if (!previous || convertedWorkspace.active) {
++          workspaceMap.set(convertedWorkspace.workspace_id, convertedWorkspace);
++        }
++      }
++      for (const tab of allStoredTabs(this.extension, win)) {
++        tabs.push(convertTab(this.extension, win, tab, workspaceNames));
++      }
++    }
++    return {
++      tabs,
++      workspaces: Array.from(workspaceMap.values()),
++    };
++  }
++
++  PERSISTENT_EVENTS = {
++    onTabsChanged({ fire }) {
++      const notify = () => fire.async();
++      for (const type of [
++        "TabOpen",
++        "TabClose",
++        "TabSelect",
++        "TabPinned",
++        "TabUnpinned",
++        "SSTabRestored",
++        "TabAttrModified",
++      ]) {
++        windowTracker.addListener(type, notify);
++      }
++      return {
++        unregister() {
++          for (const type of [
++            "TabOpen",
++            "TabClose",
++            "TabSelect",
++            "TabPinned",
++            "TabUnpinned",
++            "SSTabRestored",
++            "TabAttrModified",
++          ]) {
++            windowTracker.removeListener(type, notify);
++          }
++        },
++        convert(_fire) {
++          fire = _fire;
++        },
++      };
++    },
++
++    onWorkspacesChanged({ fire }) {
++      const notify = () => fire.async();
++      for (const type of [
++        "ZenWorkspacesUIUpdate",
++        "ZenWorkspaceDataChanged",
++        "AfterWorkspacesSessionRestore",
++        "TabOpen",
++        "TabClose",
++      ]) {
++        windowTracker.addListener(type, notify);
++      }
++      return {
++        unregister() {
++          for (const type of [
++            "ZenWorkspacesUIUpdate",
++            "ZenWorkspaceDataChanged",
++            "AfterWorkspacesSessionRestore",
++            "TabOpen",
++            "TabClose",
++          ]) {
++            windowTracker.removeListener(type, notify);
++          }
++        },
++        convert(_fire) {
++          fire = _fire;
++        },
++      };
++    },
++  };
++
++  getAPI(context) {
++    return {
++      zenWorkspaces: {
++        getState: async () => {
++          ensureAllowed(this.extension);
++          return this.collectState();
++        },
++
++        activateTab: async target => {
++          ensureAllowed(this.extension);
++          const tab = findTabForTarget(this.extension, target);
++          const win = tab.ownerGlobal;
++          await win.gZenWorkspaces.switchTabIfNeeded(tab);
++          return convertTab(
++            this.extension,
++            win,
++            tab,
++            workspaceNamesForWindow(this.extension, win)
++          );
++        },
++
++        activateWorkspace: async target => {
++          ensureAllowed(this.extension);
++          const { win, workspace } = findWorkspaceForTarget(
++            this.extension,
++            target
++          );
++          await win.gZenWorkspaces.changeWorkspaceWithID(workspace.uuid);
++          return convertWorkspace(
++            this.extension,
++            win,
++            workspace,
++            stringOr(win.gZenWorkspaces?.activeWorkspace, "default")
++          );
++        },
++
++        closeTab: async target => {
++          ensureAllowed(this.extension);
++          const tab = findTabForTarget(this.extension, target);
++          await tab.ownerGlobal.gBrowser.removeTab(tab, {
++            skipPermitUnload: true,
++          });
++        },
++
++        captureTab: async (target, options = {}) => {
++          ensureAllowed(this.extension);
++          if (!context.extension.hasPermission("<all_urls>")) {
++            throw new ExtensionError("Missing <all_urls> permission");
++          }
++          const tab = findTabForTarget(this.extension, target);
++          const win = tab.ownerGlobal;
++          await win.gZenWorkspaces.switchTabIfNeeded(tab);
++          await waitForTabReady(tab);
++          const wrapper = this.extension.tabManager.getWrapper(tab);
++          if (!wrapper) {
++            throw new ExtensionError("Unable to wrap Zen tab for capture");
++          }
++          const zoom = win.ZoomManager.getZoomForBrowser(tab.linkedBrowser);
++          const imageDataUrl = await wrapper.capture(context, zoom, {
++            format: options.format || "png",
++            quality: options.quality,
++          });
++          return { imageDataUrl };
++        },
++
++        onTabsChanged: new EventManager({
++          context,
++          module: "zenWorkspaces",
++          event: "onTabsChanged",
++          extensionApi: this,
++        }).api(),
++
++        onWorkspacesChanged: new EventManager({
++          context,
++          module: "zenWorkspaces",
++          event: "onWorkspacesChanged",
++          extensionApi: this,
++        }).api(),
++      },
++    };
++  }
++};
